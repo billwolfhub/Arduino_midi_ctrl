@@ -32,7 +32,12 @@ const uint8_t  DISPLAY_LEFT_ADDR   = 0x70;
 const uint8_t  DISPLAY_RIGHT_ADDR  = 0x71;
 const uint8_t  DISPLAY_BRIGHT      = 10;    // 0..15 while in use
 const uint8_t  DISPLAY_DIM         = 1;     // 0..15 when idle
-const unsigned long DISPLAY_IDLE_MS = 5000; // dim after this long untouched
+const unsigned long DISPLAY_IDLE_MS = 3000; // dim after this long untouched
+
+// At rest the displays switch to an "alien script": mirror-symmetric glyphs
+// that slowly mutate and blink out. Any touch brings back the slider/value.
+const bool     IDLE_GLYPHS          = true;  // false: just dim the last value
+const unsigned long GLYPH_CHATTER_MS = 700;  // how often a glyph changes at rest
 const unsigned long DISPLAY_MS      = 40;   // max ~25 updates per second
 
 Adafruit_AlphaNum4 dispLeft, dispRight;
@@ -71,6 +76,50 @@ void writeDisplay(Adafruit_AlphaNum4 &d, const char* t, bool dotAfterFirst) {
   d.writeDisplay();
 }
 
+// ---- Alien script (shown at rest) ----
+// Segment bits: A0 B1 C2 D3 E4 F5 G1 6 G2 7 H8 J9 K10 L11 M12 N13.
+// Glyphs are left/right mirror-symmetric, which makes them read like writing.
+const uint16_t SEG_A = 1 << 0, SEG_D = 1 << 3, SEG_J = 1 << 9, SEG_M = 1 << 12;
+const uint16_t MIRROR_L[] = { 1 << 5, 1 << 4, 1 << 6, 1 << 8,  1 << 11 };  // F  E  G1 H  L
+const uint16_t MIRROR_R[] = { 1 << 1, 1 << 2, 1 << 7, 1 << 10, 1 << 13 };  // B  C  G2 K  N
+
+uint32_t hash32(uint32_t x) {
+  x ^= x >> 16; x *= 0x7feb352dUL; x ^= x >> 15; x *= 0x846ca68bUL; x ^= x >> 16;
+  return x;
+}
+
+uint16_t alienGlyph(uint32_t seed) {
+  for (uint32_t salt = 0; salt < 64; salt++) {
+    uint32_t h = hash32(seed * 2654435761UL + salt * 97UL + 12345UL);
+    uint16_t g = 0;
+    for (int i = 0; i < 5; i++)
+      if (h & (1UL << i)) g |= MIRROR_L[i] | MIRROR_R[i];
+    if (h & (1UL << 5)) g |= SEG_A;
+    if (h & (1UL << 6)) g |= SEG_D;
+    if (h & (1UL << 7)) g |= SEG_J;
+    if (h & (1UL << 8)) g |= SEG_M;
+    int bits = 0;
+    for (uint16_t t = g; t; t >>= 1) bits += t & 1;
+    if (bits >= 4 && bits <= 9) return g;   // legible: not too sparse, not a block
+  }
+  return SEG_A | SEG_D | SEG_J | SEG_M;
+}
+
+uint16_t glyphLine[8];
+
+void drawGlyphs() {
+  if (hasLeft && hasRight) {
+    for (int i = 0; i < 4; i++) dispLeft.writeDigitRaw(i, glyphLine[i]);
+    for (int i = 0; i < 4; i++) dispRight.writeDigitRaw(i, glyphLine[4 + i]);
+    dispLeft.writeDisplay();
+    dispRight.writeDisplay();
+  } else {
+    Adafruit_AlphaNum4 &d = hasLeft ? dispLeft : dispRight;
+    for (int i = 0; i < 4; i++) d.writeDigitRaw(i, glyphLine[i]);
+    d.writeDisplay();
+  }
+}
+
 void updateDisplays() {
   static unsigned long lastDraw = 0;
   static bool dimmed = false;
@@ -98,6 +147,22 @@ void updateDisplays() {
     if (hasLeft)  dispLeft.setBrightness(DISPLAY_DIM);
     if (hasRight) dispRight.setBrightness(DISPLAY_DIM);
     dimmed = true;
+    if (IDLE_GLYPHS) {
+      uint32_t seed = hash32(micros());
+      for (int i = 0; i < 8; i++) glyphLine[i] = alienGlyph(seed + i);
+      drawGlyphs();
+    }
+  }
+
+  // at rest: now and then one glyph mutates, or blinks out
+  static unsigned long lastChatter = 0;
+  if (IDLE_GLYPHS && dimmed && !displayPending && now - lastChatter > GLYPH_CHATTER_MS) {
+    lastChatter = now;
+    uint32_t r = hash32(now ^ micros());
+    int width = (hasLeft && hasRight) ? 8 : 4;
+    int pos = r % width;
+    glyphLine[pos] = ((r >> 8) % 3 == 0) ? 0 : alienGlyph(r >> 4);
+    drawGlyphs();
   }
 }
 
@@ -153,6 +218,10 @@ void processChannel(TrillChannel &ch, int index) {
 
   if (touching && !ch.wasTouching) {
     ch.touchStartTime = now;
+    // wake the displays on touch, even before the value changes
+    int v = ch.lastVal < 0 ? 0 : ch.lastVal;
+    if (ch.muted) showText(label, "MUTE"); else showValue(label, v);
+    { char o[6]; snprintf(o, sizeof(o), "%d%3d", (index + 1) % 10, v); showOne(o, true); }
   }
 
   if (!touching && ch.wasTouching) {
