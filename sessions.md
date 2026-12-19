@@ -577,3 +577,57 @@ No inter-board wiring needed. Both boards connect independently via USB to Mac.
 - Evaluate BLE MIDI as an alternative to remove the Mac routing dependency
 
 
+
+---
+
+## Session 14 — QT Py RP2040 Standard Build, Waveshare Variant, Hardware Guide
+**Date:** December 19, 2026
+
+### Goal
+Rebuild the FlexSlider controller smaller, using a STEMMA QT hub instead of a
+Trinket plus hand-wired pull-up resistors, and pick a standard board.
+
+### Decisions
+- **Standard board: Adafruit QT Py RP2040** (product 4900) plugged into an Adafruit
+  5-port STEMMA QT hub (product 5625). The QT Py's STEMMA socket evidently has
+  I2C pull-ups (a build with no added resistors works), so nothing is soldered.
+- The Trinket and Waveshare sketches are frozen legacy copies. All new work goes
+  in the QT Py sketch. Merging the variants with `#ifdef` was considered and
+  rejected as not worth the risk for a few boards.
+- Wireless MIDI on an ESP32-S3 QT Py was considered and dropped: the controller
+  needs USB for power anyway, so the cable stays.
+
+### Sketches added (one folder per board)
+- `Bela_Flex_plus_Square_QTPY_RP2040/` — STEMMA QT port is `Wire1` (GPIO22 SDA /
+  GPIO23 SCL). NeoPixel on GPIO12 with power pin GPIO11 replaces the pin-13 LED.
+- `Bela_Flex_plus_Square_RP2040_Zero/` — Waveshare RP2040-Zero. `Wire` on GP4
+  (SDA) / GP5 (SCL), NeoPixel on GP16, no power pin.
+- `QTPY_RP2040_midi_test/` — minimal USB MIDI bring-up sketch (CC20 ramp).
+- Each board sketch carries its own copy of `types.h`.
+
+### NeoPixel status (QT Py and Waveshare)
+Dim blue while starting, dim green when all 3 Flex and the Square are found, dim
+red if any are missing, brighter blue on touch. Red is normal with fewer than all
+four sensors attached.
+
+### Findings
+- **I2C pins corrected:** the Trinket M0 default is SDA = Pin 0, SCL = Pin 2
+  (confirmed in the Adafruit SAMD board package). Session 10's "Pin 4 / Pin 3"
+  was wrong and has been fixed.
+- **Waveshare RP2040-Zero has no pull-ups.** Measured about 4.9 MΩ from 3V3 to
+  the I2C pads, meaning open. It needs an external 4.7k pair (pad 4 and pad 5 to 3V3).
+- **IDE settings that bit us:** USB Stack must be Adafruit TinyUSB (the default
+  Pico SDK gives a "TinyUSB is not selected" error); upload to the UF2 Board
+  port, holding BOOT if none appears; choose "Waveshare RP2040 Zero", not "RP2040
+  PiZero", or `PIN_NEOPIXEL` is undeclared.
+- **Debugging a dead hub:** a hub power LED that blinked and dropped out, with
+  no sensors detected, was a bad ground connection. Fixing one wire cleared it.
+- The QT Py sketch run on the Waveshare failed because it used `Wire1` (wrong pins).
+
+### Pending
+- Square Y CC: the code uses CC14, an older commit message said CC11. Decide.
+- Flex CCs in code are 21, 19, 22; earlier notes listed 11, 64, 12.
+- Waveshare: Flex sensors and displays not yet tested (only a single Square).
+- The two 14-segment displays need a second hub; the 5-port hub is full.
+- Pull-up resistance on the QT Py STEMMA socket was never measured.
+- `HARDWARE.md` documents the QT Py build and lists the legacy builds.
