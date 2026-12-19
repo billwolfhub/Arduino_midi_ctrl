@@ -390,8 +390,8 @@ assigned CCs at startup without requiring code changes.
 ### I2C Wiring Reference (Trinket M0)
 | Signal | Trinket M0 Pin |
 |--------|----------------|
-| SDA    | Pin 4          |
-| SCL    | Pin 3          |
+| SDA    | Pin 0          |
+| SCL    | Pin 2          |
 | VCC    | 3.3V           |
 | GND    | GND            |
 
